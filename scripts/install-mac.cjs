@@ -46,6 +46,13 @@ spawnSync("osascript", ["-e", 'tell application "DreamWorks" to quit'], {
   stdio: "ignore",
 });
 
+const quitDeadline = Date.now() + 3000;
+while (Date.now() < quitDeadline) {
+  const running = spawnSync("pgrep", ["-x", "DreamWorks"], { stdio: "ignore" });
+  if (running.status !== 0) break;
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 150);
+}
+
 if (fs.existsSync(targetApp)) {
   console.log(`[install-mac] Removing previous ${targetApp}...`);
   fs.rmSync(targetApp, { recursive: true, force: true });

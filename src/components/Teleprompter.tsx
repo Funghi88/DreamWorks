@@ -13,10 +13,8 @@ import { collapseBlankLines } from "@/lib/teleprompterMarkdown";
 import { TELEPROMPTER_EDITOR_HTML_CLASS } from "@/lib/teleprompterTiptapExtensions";
 import { normalizeTeleprompterImportedText } from "@/lib/teleprompterImport";
 import { DREAMWORK_FLUSH_TELEPROMPTER_DRAFT } from "@/lib/storage";
-import { followScrollFraction, readCharsForFollowScrollFraction } from "@/lib/teleprompterFollowPlainMap";
+import { readCharsForFollowScrollFraction } from "@/lib/teleprompterFollowPlainMap";
 import {
-  FOLLOW_SCROLL_TOP_GHOST_LT,
-  FOLLOW_SCROLL_TOP_RESTORE_LAST_GT,
   isCollapsedLayout,
   shouldRestoreFollowScrollTop,
 } from "@/lib/teleprompterFollowScrollGuards";
@@ -30,12 +28,6 @@ interface AnchorRect {
   width: number;
   height: number;
 }
-
-// #region agent log
-let _dwKaraokeLogTs = 0;
-let _dwScrollGuardLogTs = 0;
-let _dwUserScrollLogTs = 0;
-// #endregion
 
 interface TeleprompterOverlayProps {
   isVisible: boolean;
@@ -339,29 +331,6 @@ export const TeleprompterOverlay = memo(function TeleprompterOverlay({
     [effectiveWidth, effectiveHeight, fontSize],
   );
 
-  useEffect(() => {
-    // #region agent log
-    fetch("http://127.0.0.1:7306/ingest/1331bf78-4458-41b9-8b23-f10213f04cd1", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "dc7a9b" },
-      body: JSON.stringify({
-        sessionId: "dc7a9b",
-        location: "TeleprompterOverlay.tsx:scriptProps",
-        message: "overlay script visibility",
-        hypothesisId: "H2",
-        data: {
-          isVisible,
-          followMode,
-          rawScriptLen: script?.length ?? 0,
-          displayLen: displayScript.length,
-          opacity,
-        },
-        timestamp: Date.now(),
-      }),
-    }).catch(() => {});
-    // #endregion
-  }, [isVisible, followMode, script, displayScript.length, opacity]);
-
   const speechFollow = useVoskTeleprompterFollow({
     active: !!followMode && !muteVoskForDetachedHelper,
     script: displayScript,
@@ -447,52 +416,6 @@ export const TeleprompterOverlay = memo(function TeleprompterOverlay({
     }
   }, [followMode]);
 
-  useEffect(() => {
-    if (!followMode || !isVisible) return;
-    const id = requestAnimationFrame(() => {
-      const vp = followContentRef.current;
-      const pm = vp?.querySelector(".ProseMirror") as HTMLElement | null;
-      // #region agent log
-      fetch("http://127.0.0.1:7306/ingest/1331bf78-4458-41b9-8b23-f10213f04cd1", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "dc7a9b" },
-        body: JSON.stringify({
-          sessionId: "dc7a9b",
-          location: "TeleprompterOverlay.tsx:followLayout",
-          message: "follow viewport vs ProseMirror geometry",
-          hypothesisId: "H3",
-          data: {
-            vpClientH: vp?.clientHeight ?? -1,
-            vpScrollH: vp?.scrollHeight ?? -1,
-            pmClientH: pm?.clientHeight ?? -1,
-            pmChildCount: pm?.childElementCount ?? -1,
-          },
-          timestamp: Date.now(),
-        }),
-      }).catch(() => {});
-      // #endregion
-    });
-    return () => cancelAnimationFrame(id);
-  }, [followMode, isVisible, displayScript.length, followVisualChars]);
-
-  useEffect(() => {
-    if (!followMode) return;
-    // #region agent log
-    fetch("http://127.0.0.1:7306/ingest/1331bf78-4458-41b9-8b23-f10213f04cd1", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "6bad53" },
-      body: JSON.stringify({
-        sessionId: "6bad53",
-        location: "TeleprompterOverlay.tsx:followLayoutSyncKey",
-        message: "follow layout key changed — readonly doc will rebuild decorations (H_LAYOUT_RESYNC)",
-        hypothesisId: "H_LAYOUT_RESYNC",
-        data: { followLayoutSyncKey },
-        timestamp: Date.now(),
-      }),
-    }).catch(() => {});
-    // #endregion
-  }, [followMode, followLayoutSyncKey]);
-
   /** User scroll pauses voice-driven scroll sync; programmatic scroll sets followScrollProgrammaticRef. */
   const followEasePauseUntilRef = useRef(0);
   /** After user pause ends, ease in so the first H_SYNC does not snap the viewport (log: jump back). */
@@ -575,28 +498,6 @@ export const TeleprompterOverlay = memo(function TeleprompterOverlay({
         setFollowVisualChars(anchor);
         applyFollowAnchorRef.current(anchor, { allowBackward: allowBack });
         followEasePauseUntilRef.current = Date.now() + FOLLOW_MANUAL_ANCHOR_RESUME_MS;
-        // #region agent log
-        fetch("http://127.0.0.1:7306/ingest/1331bf78-4458-41b9-8b23-f10213f04cd1", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "6bad53" },
-          body: JSON.stringify({
-            sessionId: "6bad53",
-            hypothesisId: "H_MANUAL_SEEK_ANCHOR",
-            location: "Teleprompter.tsx:manualSeekFromScroll",
-            message: "manual scroll → readChars + Vosk anchor (match viewport)",
-            data: {
-              scrollTop: vpSeek.scrollTop,
-              maxSeek,
-              frac: Math.round(frac * 1000) / 1000,
-              anchor,
-              anchorFrac,
-              anchorView,
-              mdLen: md.length,
-            },
-            timestamp: Date.now(),
-          }),
-        }).catch(() => {});
-        // #endregion
       }, 160);
     };
     const onWheel = (e: WheelEvent) => {
@@ -620,24 +521,6 @@ export const TeleprompterOverlay = memo(function TeleprompterOverlay({
       if (now < followProgrammaticScrollGuardUntilRef.current) {
         const vpG = followContentRef.current;
         if (vpG) lastScrollTopRef.current = vpG.scrollTop;
-        // #region agent log
-        const tG = Date.now();
-        if (tG - _dwScrollGuardLogTs > 500) {
-          _dwScrollGuardLogTs = tG;
-          fetch("http://127.0.0.1:7306/ingest/1331bf78-4458-41b9-8b23-f10213f04cd1", {
-            method: "POST",
-            headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "6bad53" },
-            body: JSON.stringify({
-              sessionId: "6bad53",
-              hypothesisId: "H_SCROLL_GUARD",
-              location: "Teleprompter.tsx:onScroll",
-              message: "ignored scroll echo after programmatic scrollTop (avoid false user pause)",
-              data: { scrollTop: vpG?.scrollTop },
-              timestamp: tG,
-            }),
-          }).catch(() => {});
-        }
-        // #endregion
         return;
       }
       const vp = followContentRef.current;
@@ -657,24 +540,6 @@ export const TeleprompterOverlay = memo(function TeleprompterOverlay({
       followLastGoodScrollTopRef.current = st;
       bumpPause();
       scheduleManualSeekFromUser();
-      // #region agent log
-      const tUs = Date.now();
-      if (tUs - _dwUserScrollLogTs > 450) {
-        _dwUserScrollLogTs = tUs;
-        fetch("http://127.0.0.1:7306/ingest/1331bf78-4458-41b9-8b23-f10213f04cd1", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "6bad53" },
-          body: JSON.stringify({
-            sessionId: "6bad53",
-            hypothesisId: "H_USER_SCROLL_PAUSE",
-            location: "Teleprompter.tsx:onScroll",
-            message: "user scroll → bumpPause (removed 0.75px floor)",
-            data: { scrollTop: st },
-            timestamp: tUs,
-          }),
-        }).catch(() => {});
-      }
-      // #endregion
     };
     lastScrollTopRef.current = el.scrollTop;
     el.addEventListener("wheel", onWheel as EventListener, { passive: true });
@@ -715,13 +580,6 @@ export const TeleprompterOverlay = memo(function TeleprompterOverlay({
       maxS = prevStable;
     }
 
-    const collapsedLayout = isCollapsedLayout(prevStable, rawMaxS);
-    const scrollTopGhostZero =
-      !collapsedLayout &&
-      rawMaxS > 120 &&
-      vp.scrollTop < FOLLOW_SCROLL_TOP_GHOST_LT &&
-      followLastGoodScrollTopRef.current > FOLLOW_SCROLL_TOP_RESTORE_LAST_GT;
-
     const suppressRestoreMs = 720;
     if (
       Date.now() - lastFollowAutoScrollTsRef.current >= suppressRestoreMs &&
@@ -739,49 +597,11 @@ export const TeleprompterOverlay = memo(function TeleprompterOverlay({
       followScrollProgrammaticRef.current = true;
       followProgrammaticScrollGuardUntilRef.current = Date.now() + 520;
       followProgrammaticScrollAtRef.current = Date.now();
-      fetch("http://127.0.0.1:7306/ingest/1331bf78-4458-41b9-8b23-f10213f04cd1", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "6bad53" },
-        body: JSON.stringify({
-          sessionId: "6bad53",
-          hypothesisId: "H_SCROLL_TOP_RESTORE",
-          location: "Teleprompter.tsx:followViewportRestore",
-          message: scrollTopGhostZero && !collapsedLayout ? "ghost scrollTop restore" : "collapse restore",
-          data: {
-            reason: scrollTopGhostZero && !collapsedLayout ? "ghostZero" : "scrollHeightCollapse",
-            restored: restore,
-            followVisualChars: followVisRef.current,
-          },
-          timestamp: Date.now(),
-        }),
-      }).catch(() => {});
       requestAnimationFrame(() => {
         followScrollProgrammaticRef.current = false;
       });
     }
   }, [followMode, isVisible, displayScript, followLayoutSyncKey, followVisualChars, slimMode]);
-
-  useEffect(() => {
-    if (!followMode || !displayScript.length) return;
-    const t = Date.now();
-    if (t - _dwKaraokeLogTs < 400) return;
-    _dwKaraokeLogTs = t;
-    const pct = followScrollFraction(displayScript, followVisualChars, voskLang);
-    // #region agent log
-    fetch("http://127.0.0.1:7306/ingest/1331bf78-4458-41b9-8b23-f10213f04cd1", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "dc7a9b" },
-      body: JSON.stringify({
-        sessionId: "dc7a9b",
-        location: "TeleprompterOverlay.tsx:karaokePct",
-        message: "follow karaoke fraction vs readChars (H_KARAOKE)",
-        hypothesisId: "H_KARAOKE",
-        data: { followVisualChars, scriptLen: displayScript.length, pct: Math.round(pct * 1000) / 1000 },
-        timestamp: t,
-      }),
-    }).catch(() => {});
-    // #endregion
-  }, [followMode, followVisualChars, displayScript, voskLang]);
 
   const draggingRef = useRef(false);
   const resizingRef = useRef(false);
@@ -841,33 +661,6 @@ export const TeleprompterOverlay = memo(function TeleprompterOverlay({
     resetSignal,
     editorScrollRatio,
   });
-
-  useEffect(() => {
-    if (followMode || !isVisible) return;
-    const id = requestAnimationFrame(() => {
-      const vp = viewportRef.current;
-      const pm = vp?.querySelector(".ProseMirror") as HTMLElement | null;
-      // #region agent log
-      fetch("http://127.0.0.1:7306/ingest/1331bf78-4458-41b9-8b23-f10213f04cd1", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "dc7a9b" },
-        body: JSON.stringify({
-          sessionId: "dc7a9b",
-          location: "TeleprompterOverlay.tsx:scrollLayout",
-          message: "non-follow viewport vs ProseMirror geometry",
-          hypothesisId: "H3",
-          data: {
-            mode: "scroll",
-            vpClientH: vp?.clientHeight ?? -1,
-            pmClientH: pm?.clientHeight ?? -1,
-          },
-          timestamp: Date.now(),
-        }),
-      }).catch(() => {});
-      // #endregion
-    });
-    return () => cancelAnimationFrame(id);
-  }, [followMode, isVisible, displayScript.length]);
 
   const scrollDragRef = useRef(false);
   const scrollDragStartRef = useRef(0);

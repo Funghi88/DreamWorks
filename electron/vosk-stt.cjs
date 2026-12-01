@@ -188,22 +188,6 @@ function normalizeVoskModelPath(p) {
   return r;
 }
 
-// #region agent log
-/** Debug session 6bad53 — NDJSON to workspace .cursor (dev). */
-function debugSession6Append(obj) {
-  try {
-    const logPath = path.join(__dirname, "..", ".cursor", "debug-6bad53.log");
-    fs.mkdirSync(path.dirname(logPath), { recursive: true });
-    fs.appendFileSync(
-      logPath,
-      JSON.stringify({ sessionId: "6bad53", timestamp: Date.now(), ...obj }) + "\n",
-    );
-  } catch {
-    /* ignore */
-  }
-}
-// #endregion
-
 let model = null;
 let recognizer = null;
 let useChild = false;
@@ -390,23 +374,6 @@ function voskWorkerUsable() {
   return true;
 }
 
-function voskDebugLog(payload) {
-  const line = `${JSON.stringify({ sessionId: "e625b6", ...payload, timestamp: Date.now() })}\n`;
-  const candidates = [
-    path.join(__dirname, "..", ".cursor", "debug-e625b6.log"),
-    path.join(require("os").tmpdir(), "dreamwork-vosk-e625b6.log"),
-  ];
-  for (const logPath of candidates) {
-    try {
-      fs.mkdirSync(path.dirname(logPath), { recursive: true });
-      fs.appendFileSync(logPath, line);
-      return;
-    } catch {
-      /* try next */
-    }
-  }
-}
-
 /** Serialize init — prewarm + Follow can invoke vosk:init concurrently and both miss cache, double spawn + release. */
 let initQueue = Promise.resolve();
 
@@ -421,17 +388,7 @@ async function init(modelPath) {
 
 async function initCore(modelPath) {
   const resolved = normalizeVoskModelPath(modelPath);
-  const initCoreT0 = Date.now();
   if (!isModelDir(resolved)) {
-    // #region agent log
-    debugSession6Append({
-      hypothesisId: "H_LOAD_MAIN",
-      location: "vosk-stt.cjs:initCore",
-      message: "vosk init skipped — invalid model dir",
-      branch: "invalid_dir",
-      elapsedMs: Date.now() - initCoreT0,
-    });
-    // #endregion
     return {
       ok: false,
       error: `Not a Vosk model folder (expected am/final.mdl): ${resolved}`,
@@ -443,32 +400,8 @@ async function initCore(modelPath) {
   const pathMatch = loadedModelPath === resolved;
   const cacheHit = pathMatch && (inProcReady || workerReady);
 
-  voskDebugLog({
-    location: "vosk-stt.cjs:initCore",
-    message: "init decision",
-    hypothesisId: "H1",
-    pathMatch,
-    cacheHit,
-    useChild,
-    inProcReady,
-    workerReady,
-    exitCode: childProc ? childProc.exitCode : undefined,
-    signalCode: childProc ? childProc.signalCode : undefined,
-    killed: childProc ? childProc.killed : undefined,
-  });
-
   if (cacheHit) {
     await reset();
-    voskDebugLog({ location: "vosk-stt.cjs:initCore", message: "init cache hit + reset done", hypothesisId: "H1" });
-    // #region agent log
-    debugSession6Append({
-      hypothesisId: "H_LOAD_MAIN",
-      location: "vosk-stt.cjs:initCore",
-      message: "vosk init done",
-      branch: "cache_hit_reset",
-      elapsedMs: Date.now() - initCoreT0,
-    });
-    // #endregion
     return { ok: true };
   }
 
@@ -486,16 +419,6 @@ async function initCore(modelPath) {
       }
       useChild = false;
       loadedModelPath = resolved;
-      voskDebugLog({ location: "vosk-stt.cjs:initCore", message: "init in-process load done", hypothesisId: "H1" });
-      // #region agent log
-      debugSession6Append({
-        hypothesisId: "H_LOAD_MAIN",
-        location: "vosk-stt.cjs:initCore",
-        message: "vosk init done",
-        branch: "in_process",
-        elapsedMs: Date.now() - initCoreT0,
-      });
-      // #endregion
       return { ok: true };
     } catch (e) {
       releaseNative();
@@ -508,42 +431,12 @@ async function initCore(modelPath) {
     const res = await childRequest({ cmd: "init", modelPath: resolved });
     if (!res.ok) {
       killChild();
-      // #region agent log
-      debugSession6Append({
-        hypothesisId: "H_LOAD_MAIN",
-        location: "vosk-stt.cjs:initCore",
-        message: "vosk init failed",
-        branch: "worker_child_init",
-        elapsedMs: Date.now() - initCoreT0,
-        error: res.error || "worker init failed",
-      });
-      // #endregion
       return { ok: false, error: res.error || "worker init failed" };
     }
     loadedModelPath = resolved;
-    voskDebugLog({ location: "vosk-stt.cjs:initCore", message: "init worker cold load done", hypothesisId: "H1" });
-    // #region agent log
-    debugSession6Append({
-      hypothesisId: "H_LOAD_MAIN",
-      location: "vosk-stt.cjs:initCore",
-      message: "vosk init done",
-      branch: "worker_cold",
-      elapsedMs: Date.now() - initCoreT0,
-    });
-    // #endregion
     return { ok: true };
   } catch (e) {
     killChild();
-    // #region agent log
-    debugSession6Append({
-      hypothesisId: "H_LOAD_MAIN",
-      location: "vosk-stt.cjs:initCore",
-      message: "vosk init exception",
-      branch: "worker_spawn",
-      elapsedMs: Date.now() - initCoreT0,
-      error: String(e && e.message ? e.message : e),
-    });
-    // #endregion
     return {
       ok: false,
       error:

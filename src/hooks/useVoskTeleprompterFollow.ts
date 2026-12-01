@@ -11,43 +11,6 @@ import {
 import { startTeleprompterMicPcm16k } from "@/lib/teleprompterMicTo16k";
 import { TELEPROMPTER_FOLLOW_LATENCY_PROFILE } from "@/config/featureFlags";
 
-// #region agent log
-function dwFollowLog(payload: Record<string, unknown>) {
-  fetch("http://127.0.0.1:7306/ingest/1331bf78-4458-41b9-8b23-f10213f04cd1", {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "dc7a9b" },
-    body: JSON.stringify({ sessionId: "dc7a9b", runId: "post-fix-v1", timestamp: Date.now(), ...payload }),
-  }).catch(() => {});
-}
-/** Module-level throttle so debug instrumentation does not add useRef (HMR/hook-order crash vs old bundle). */
-let _dwFollowPumpLogTs = 0;
-let _dwFollowQueueLogTs = 0;
-let _dwZhScriptCapLogTs = 0;
-/** Long-session: match cost vs spoken/script length (H1/H2). */
-let _dwMatchCostLogTs = 0;
-/** Debug session dc7a9b — throttle follow pipeline logs. */
-let _dw7306StallTs = 0;
-let _dw7306RmsTs = 0;
-let _dw7306AdvanceTs = 0;
-// #endregion
-
-// #region agent log
-/** Debug session 6bad53 — cold path + mixed-script follow (see hypotheses in task). */
-function dwDebug6(payload: Record<string, unknown>) {
-  fetch("http://127.0.0.1:7306/ingest/1331bf78-4458-41b9-8b23-f10213f04cd1", {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "6bad53" },
-    body: JSON.stringify({ sessionId: "6bad53", timestamp: Date.now(), ...payload }),
-  }).catch(() => {});
-}
-let _dw6StallTs = 0;
-let _dw6RmsTs = 0;
-let _dw6CapTs = 0;
-let _dw6Pass2Ts = 0;
-let _dw6BlindTs = 0;
-let _dw6SkipLatinTs = 0;
-// #endregion
-
 /**
  * Only if the read head is **already at** (after whitespace) a Latin token — advance past **that** word.
  * Does **not** scan forward for “next English in the paragraph” (that caused large jumps / 大段吞字).
@@ -255,20 +218,6 @@ export function useVoskTeleprompterFollow(opts: {
 
     const api = getVoskApi();
     if (!api) {
-      // #region agent log
-      fetch("http://127.0.0.1:7306/ingest/1331bf78-4458-41b9-8b23-f10213f04cd1", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "dc7a9b" },
-        body: JSON.stringify({
-          sessionId: "dc7a9b",
-          location: "useVoskTeleprompterFollow.ts:noApi",
-          message: "vosk electron api missing",
-          hypothesisId: "H5",
-          data: { branch: "no_api" },
-          timestamp: Date.now(),
-        }),
-      }).catch(() => {});
-      // #endregion
       setError("Voice follow requires the desktop app (Electron).");
       return;
     }
@@ -398,20 +347,6 @@ export function useVoskTeleprompterFollow(opts: {
         if (feedsThisTurn >= PUMP_MAX_FEEDS_PER_TURN) break;
         if (advancesThisTurn >= maxAdvancesThisPump) break;
         const queueLenBeforeFeed = queue.length;
-        // #region agent log
-        if (queue.length > 24) {
-          const nq = Date.now();
-          if (nq - _dwFollowQueueLogTs > 400) {
-            _dwFollowQueueLogTs = nq;
-            dwFollowLog({
-              location: "useVoskTeleprompterFollow.ts:pump",
-              message: "pcm queue backlog",
-              hypothesisId: "H_E",
-              data: { queueLen: queue.length },
-            });
-          }
-        }
-        // #endregion
         const batch: Int16Array[] = [];
         let batchSamples = 0;
         const batchCap = voskFirstFeedPending
@@ -464,9 +399,6 @@ export function useVoskTeleprompterFollow(opts: {
               : spokenFull;
           const matchOpts = matchOptsFor(kind, spokenFull, r.kind === "final" ? r.text : undefined);
           const prevEnd = readEndRef.current;
-          // #region agent log
-          const matchT0 = typeof performance !== "undefined" ? performance.now() : 0;
-          // #endregion
           const firstPassNext = matchReadEnd(scriptRef.current, spokenForMatch, prevEnd, matchOpts);
           let next = firstPassNext;
           /* Mixed 中英: EN/IT matcher ignores spaces in script vs ASR; second pass fixes stalls at Latin segments. */
@@ -489,25 +421,6 @@ export function useVoskTeleprompterFollow(opts: {
               longScriptMatchLookbackChars: 720,
               allowLooseTailFallback: true,
             });
-            // #region agent log
-            if (next > firstPassNext) {
-              const tP2 = Date.now();
-              if (tP2 - _dw6Pass2Ts > 350) {
-                _dw6Pass2Ts = tP2;
-                dwDebug6({
-                  hypothesisId: "H_MIX_PASS2",
-                  location: "useVoskTeleprompterFollow.ts:pump",
-                  message: "mixed-script second matcher pass advanced",
-                  data: {
-                    firstPassNext,
-                    next,
-                    prevEnd,
-                    lang: opts.lang,
-                  },
-                });
-              }
-            }
-            // #endregion
           }
           /*
            * zh 模型 + 中英夹杂: 第一遍在 Markdown/ASR 错字、边界处易 stall（log: H_MIX_MATCH）；此前仅 en 模型走第二遍。
@@ -534,48 +447,8 @@ export function useVoskTeleprompterFollow(opts: {
             });
             if (secondZhMixed > next) {
               next = secondZhMixed;
-              const tP2 = Date.now();
-              if (tP2 - _dw6Pass2Ts > 350) {
-                _dw6Pass2Ts = tP2;
-                dwDebug6({
-                  hypothesisId: "H_MIX_PASS2",
-                  location: "useVoskTeleprompterFollow.ts:pump",
-                  message: "zh mixed second matcher pass advanced",
-                  fixVersion: "v4",
-                  data: {
-                    firstPassNext,
-                    next,
-                    prevEnd,
-                    lang: opts.lang,
-                  },
-                });
-              }
             }
           }
-          // #region agent log
-          const matchMs =
-            typeof performance !== "undefined" ? performance.now() - matchT0 : 0;
-          const costNt = Date.now();
-          if (
-            matchMs >= 5 ||
-            (costNt - _dwMatchCostLogTs > 2500 && prevEnd > 1200)
-          ) {
-            _dwMatchCostLogTs = costNt;
-            dwFollowLog({
-              location: "useVoskTeleprompterFollow.ts:pump",
-              message: "matchReadEnd cost",
-              hypothesisId: "H1_H2",
-              data: {
-                matchMs: Math.round(matchMs * 100) / 100,
-                prevEnd,
-                spokenFullLen: spokenFull.length,
-                spokenMatchLen: spokenForMatch.length,
-                scriptLen: scriptRef.current.length,
-                qRem: queue.length,
-              },
-            });
-          }
-          // #endregion
           /* Matcher should be monotonic; en/it mixed paths + edge tails still defensively clamp (digits/CJK/Latin boundaries). */
           if (next < prevEnd) {
             next = prevEnd;
@@ -597,22 +470,6 @@ export function useVoskTeleprompterFollow(opts: {
             const afterLatin = skipLatinWordAtCursorOnly(scr, prevEnd);
             if (afterLatin > prevEnd) {
               next = afterLatin;
-              const tL = Date.now();
-              if (tL - _dw6SkipLatinTs > 700) {
-                _dw6SkipLatinTs = tL;
-                dwDebug6({
-                  hypothesisId: "H_MIX_SKIP_LATIN",
-                  location: "useVoskTeleprompterFollow.ts:pump",
-                  message: "skipped Latin token at cursor only (zh mixed)",
-                  fixVersion: "v3",
-                  data: {
-                    prevEnd,
-                    next,
-                    ndMove,
-                    skippedSnippet: scr.slice(prevEnd, Math.min(scr.length, afterLatin + 1)),
-                  },
-                });
-              }
             }
           }
           /* 中英夹杂: matcher 卡住且识别仍在动 — 小幅蠕进；阈值与步长保守，避免吞段。 */
@@ -626,19 +483,6 @@ export function useVoskTeleprompterFollow(opts: {
             if (ndBlind >= 9) {
               const creep = Math.min(3, Math.max(1, Math.floor(ndBlind * 0.14)));
               next = Math.min(scriptRef.current.length, prevEnd + creep);
-              // #region agent log
-              const tB = Date.now();
-              if (tB - _dw6BlindTs > 400) {
-                _dw6BlindTs = tB;
-                dwDebug6({
-                  hypothesisId: "H_MIX_BLIND",
-                  location: "useVoskTeleprompterFollow.ts:pump",
-                  message: "zh mixed norm-delta blind creep",
-                  fixVersion: "v3",
-                  data: { prevEnd, next, ndBlind, creep },
-                });
-              }
-              // #endregion
             }
           }
           /* Norm caps ≠ script indices; one Vosk frame can still jump several lines of CJK. Hard script caps per IPC. */
@@ -715,100 +559,11 @@ export function useVoskTeleprompterFollow(opts: {
               scriptCap = Math.min(6, Math.max(2, finInc + 1));
             }
             if (next - prevEnd > scriptCap) {
-              // #region agent log
-              const capNt = Date.now();
-              if (capNt - _dwZhScriptCapLogTs > 350) {
-                _dwZhScriptCapLogTs = capNt;
-                dwFollowLog({
-                  location: "useVoskTeleprompterFollow.ts:pump",
-                  message: "zh script step cap",
-                  hypothesisId: "H_zh_script_cap",
-                  data: {
-                    kind,
-                    prevEnd,
-                    matchNext: next,
-                    matchGap,
-                    queueLenBeforeFeed,
-                    cappedTo: prevEnd + scriptCap,
-                    scriptCap,
-                    normKeyLen,
-                    normDelta:
-                      kind === "partial"
-                        ? Math.max(0, normKeyLen - lastAdvanceNormKeyLenRef.current)
-                        : undefined,
-                  },
-                });
-              }
-              if (capNt - _dw6CapTs > 400) {
-                _dw6CapTs = capNt;
-                dwDebug6({
-                  hypothesisId: "H_MIX_CAP",
-                  location: "useVoskTeleprompterFollow.ts:pump",
-                  message: "zh script step cap applied",
-                  fixVersion: "v1",
-                  data: {
-                    prevEnd,
-                    matchNextBeforeCap: next,
-                    cappedTo: prevEnd + scriptCap,
-                    scriptCap,
-                    partialCapMax,
-                    mixedScript: scriptHasMixedZhEn(scriptRef.current),
-                  },
-                });
-              }
-              // #endregion
               next = prevEnd + scriptCap;
             }
           }
           if (next <= prevEnd) {
             lastVoskDigestRef.current = digest;
-            // #region agent log
-            const tStall = Date.now();
-            if (tStall - _dw7306StallTs > 450) {
-              _dw7306StallTs = tStall;
-              fetch("http://127.0.0.1:7306/ingest/1331bf78-4458-41b9-8b23-f10213f04cd1", {
-                method: "POST",
-                headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "dc7a9b" },
-                body: JSON.stringify({
-                  sessionId: "dc7a9b",
-                  location: "useVoskTeleprompterFollow.ts:matchStall",
-                  message: "matchReadEnd did not advance readEnd",
-                  hypothesisId: "F1",
-                  data: {
-                    kind,
-                    prevEnd,
-                    next,
-                    lang: opts.lang,
-                    spokenTail: spokenFull.slice(-48),
-                  },
-                  timestamp: tStall,
-                }),
-              }).catch(() => {});
-            }
-            if (tStall - _dw6StallTs > 400) {
-              _dw6StallTs = tStall;
-              const scr = scriptRef.current;
-              const w0 = Math.max(0, prevEnd - 40);
-              const w1 = Math.min(scr.length, prevEnd + 100);
-              const win = scr.slice(w0, w1);
-              dwDebug6({
-                hypothesisId: "H_MIX_MATCH",
-                location: "useVoskTeleprompterFollow.ts:pump",
-                message: "readEnd did not advance — matcher stall",
-                data: {
-                  kind,
-                  prevEnd,
-                  next,
-                  lang: opts.lang,
-                  mixedScript: scriptHasMixedZhEn(scr),
-                  scriptWindowLatin: /[a-zA-Z]/.test(win),
-                  scriptWindow: win.slice(0, 120),
-                  spokenNormTail: spokenNorm.slice(-56),
-                  spokenTail: spokenFull.slice(-48),
-                },
-              });
-            }
-            // #endregion
             continue;
           }
           const zhNormDeltaForGate =
@@ -873,81 +628,9 @@ export function useVoskTeleprompterFollow(opts: {
           const allowAdvance =
             (kind === "final" ? rms >= SILENCE_RMS_FINAL_MIN : rms >= rmsFloor) || zhMicroRmsPartial;
           if (!allowAdvance) {
-            // #region agent log
-            const tRms = Date.now();
-            if (tRms - _dw7306RmsTs > 280) {
-              _dw7306RmsTs = tRms;
-              fetch("http://127.0.0.1:7306/ingest/1331bf78-4458-41b9-8b23-f10213f04cd1", {
-                method: "POST",
-                headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "dc7a9b" },
-                body: JSON.stringify({
-                  sessionId: "dc7a9b",
-                  location: "useVoskTeleprompterFollow.ts:rmsGate",
-                  message: "partial advance blocked by RMS floor",
-                  hypothesisId: "F2",
-                  data: {
-                    rms: Math.round(rms * 100000) / 100000,
-                    rmsFloor: Math.round(rmsFloor * 100000) / 100000,
-                    prevEnd,
-                    next,
-                    blockedDespiteMatch: kind === "partial" && next > prevEnd,
-                    enNormDelta: enNormDeltaForGate || undefined,
-                    zhNormDelta: zhNormDeltaForGate || undefined,
-                  },
-                  timestamp: tRms,
-                }),
-              }).catch(() => {});
-            }
-            if (tRms - _dw6RmsTs > 320) {
-              _dw6RmsTs = tRms;
-              dwDebug6({
-                hypothesisId: "H_MIX_RMS",
-                location: "useVoskTeleprompterFollow.ts:pump",
-                message: "partial advance blocked by RMS floor",
-                data: {
-                  rms: Math.round(rms * 100000) / 100000,
-                  rmsFloor: Math.round(rmsFloor * 100000) / 100000,
-                  prevEnd,
-                  next,
-                  kind,
-                  lang: opts.lang,
-                  mixedScript: scriptHasMixedZhEn(scriptRef.current),
-                  zhNormDelta: zhNormDeltaForGate || undefined,
-                  enNormDelta: enNormDeltaForGate || undefined,
-                },
-              });
-            }
-            // #endregion
             /* Do not record digest: same partial may arrive again with higher RMS (was starving advances). */
             continue;
           }
-          // #region agent log
-          const delta = next - prevEnd;
-          const nt = Date.now();
-          if (nt - _dwFollowPumpLogTs > 90 || delta > 60 || (kind === "partial" && opts.lang === "zh" && delta > 8)) {
-            _dwFollowPumpLogTs = nt;
-            dwFollowLog({
-              location: "useVoskTeleprompterFollow.ts:pump",
-              message: "readEnd advance",
-              hypothesisId: "H_C",
-              data: {
-                kind,
-                prevEnd,
-                next,
-                delta,
-                maxNormAdvance: matchOpts.maxNormAdvance,
-                qRem: queue.length,
-                spokenTail: spokenFull.slice(-56),
-                rms: Math.round(rms * 10000) / 10000,
-                zhPartialNoSoftCap: opts.lang === "zh" && kind === "partial",
-                normKeyLen,
-                lastAdvanceNormKeyLen: lastAdvanceNormKeyLenRef.current,
-                zhNormDeltaGate: opts.lang === "zh" && kind === "partial" ? zhNormDeltaForGate : undefined,
-                rmsFloorUsed: kind === "final" ? undefined : rmsFloor,
-              },
-            });
-          }
-          // #endregion
           lastVoskDigestRef.current = digest;
           readEndRef.current = next;
           lastAdvanceNormKeyLenRef.current = normKeyLen;
@@ -973,24 +656,6 @@ export function useVoskTeleprompterFollow(opts: {
               followLatencyProf.feedCount = 0;
             }
           }
-          // #region agent log
-          const tAdv = Date.now();
-          if (tAdv - _dw7306AdvanceTs > 200) {
-            _dw7306AdvanceTs = tAdv;
-            fetch("http://127.0.0.1:7306/ingest/1331bf78-4458-41b9-8b23-f10213f04cd1", {
-              method: "POST",
-              headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "dc7a9b" },
-              body: JSON.stringify({
-                sessionId: "dc7a9b",
-                location: "useVoskTeleprompterFollow.ts:readAdvance",
-                message: "readEnd advanced",
-                hypothesisId: "F3",
-                data: { prevEnd, next, delta: next - prevEnd, kind },
-                timestamp: tAdv,
-              }),
-            }).catch(() => {});
-          }
-          // #endregion
         } catch (e) {
           if (!ipcErrRef.current) {
             ipcErrRef.current = true;
@@ -1005,16 +670,6 @@ export function useVoskTeleprompterFollow(opts: {
             void pump();
           });
         }
-        // #region agent log
-        if (queue.length > 0 && (feedsThisTurn >= PUMP_MAX_FEEDS_PER_TURN || advancesThisTurn >= maxAdvancesThisPump)) {
-          dwFollowLog({
-            location: "useVoskTeleprompterFollow.ts:pump",
-            message: "pump yield — queue backlog (H_burst)",
-            hypothesisId: "H_burst",
-            data: { feedsThisTurn, advancesThisTurn, qRem: queue.length },
-          });
-        }
-        // #endregion
       }
     };
 
@@ -1029,40 +684,9 @@ export function useVoskTeleprompterFollow(opts: {
     };
 
     (async () => {
-      // #region agent log
-      const coldT0 = Date.now();
-      // #endregion
       const mp = await api.voskModelPath!(opts.lang);
-      // #region agent log
-      dwFollowLog({
-        location: "useVoskTeleprompterFollow.ts:cold",
-        message: "modelPath resolved",
-        hypothesisId: "H_A",
-        data: { ms: Date.now() - coldT0, ok: mp.ok, lang: opts.lang },
-      });
-      dwDebug6({
-        hypothesisId: "H_LOAD_PATH",
-        location: "useVoskTeleprompterFollow.ts:cold",
-        message: "voskModelPath ipc done",
-        data: { msFromFollowStart: Date.now() - coldT0, ok: mp.ok, lang: opts.lang },
-      });
-      // #endregion
       if (cancelled) return;
       if (!mp.ok) {
-        // #region agent log
-        fetch("http://127.0.0.1:7306/ingest/1331bf78-4458-41b9-8b23-f10213f04cd1", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "dc7a9b" },
-          body: JSON.stringify({
-            sessionId: "dc7a9b",
-            location: "useVoskTeleprompterFollow.ts:modelPath",
-            message: "vosk model path not ok",
-            hypothesisId: "H5",
-            data: { branch: "no_model", pathLen: mp.path?.length ?? 0 },
-            timestamp: Date.now(),
-          }),
-        }).catch(() => {});
-        // #endregion
         void ctxRef.current?.close();
         ctxRef.current = null;
         setStatus("");
@@ -1075,48 +699,17 @@ export function useVoskTeleprompterFollow(opts: {
       let init: { ok: boolean; error?: string };
       let stream: MediaStream;
       try {
-        const tPar = Date.now();
-        const pInit = api.voskInit!(mp.path).then((r) => {
-          // #region agent log
-          dwDebug6({
-            hypothesisId: "H_LOAD_PARALLEL",
-            location: "useVoskTeleprompterFollow.ts:cold",
-            message: "voskInit ipc resolved",
-            data: { msFromParallelStart: Date.now() - tPar },
-          });
-          // #endregion
-          return r;
+        const pInit = api.voskInit!(mp.path);
+        const pMic = navigator.mediaDevices.getUserMedia({
+          audio: {
+            channelCount: 1,
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+          },
+          video: false,
         });
-        const pMic = navigator.mediaDevices
-          .getUserMedia({
-            audio: {
-              channelCount: 1,
-              echoCancellation: true,
-              noiseSuppression: true,
-              autoGainControl: true,
-            },
-            video: false,
-          })
-          .then((s) => {
-            // #region agent log
-            dwDebug6({
-              hypothesisId: "H_LOAD_PARALLEL",
-              location: "useVoskTeleprompterFollow.ts:cold",
-              message: "getUserMedia resolved",
-              data: { msFromParallelStart: Date.now() - tPar },
-            });
-            // #endregion
-            return s;
-          });
         [init, stream] = await Promise.all([pInit, pMic]);
-        // #region agent log
-        dwDebug6({
-          hypothesisId: "H_LOAD_PARALLEL",
-          location: "useVoskTeleprompterFollow.ts:cold",
-          message: "Promise.all voskInit+getUserMedia done",
-          data: { parallelWallMs: Date.now() - tPar, msFromFollowStart: Date.now() - coldT0 },
-        });
-        // #endregion
       } catch {
         void ctxRef.current?.close();
         ctxRef.current = null;
@@ -1129,23 +722,6 @@ export function useVoskTeleprompterFollow(opts: {
         return;
       }
       if (!init.ok) {
-        // #region agent log
-        fetch("http://127.0.0.1:7306/ingest/1331bf78-4458-41b9-8b23-f10213f04cd1", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "dc7a9b" },
-          body: JSON.stringify({
-            sessionId: "dc7a9b",
-            location: "useVoskTeleprompterFollow.ts:voskInit",
-            message: "voskInit failed",
-            hypothesisId: "H5",
-            data: {
-              branch: "init_fail",
-              errSnippet: (init.error ?? "").slice(0, 120),
-            },
-            timestamp: Date.now(),
-          }),
-        }).catch(() => {});
-        // #endregion
         stream.getTracks().forEach((t) => t.stop());
         void ctxRef.current?.close();
         ctxRef.current = null;
@@ -1153,20 +729,6 @@ export function useVoskTeleprompterFollow(opts: {
         setError(init.error || "Vosk failed to start.");
         return;
       }
-      // #region agent log
-      dwFollowLog({
-        location: "useVoskTeleprompterFollow.ts:cold",
-        message: "init and mic granted",
-        hypothesisId: "H_A",
-        data: { ms: Date.now() - coldT0, initOk: true },
-      });
-      dwDebug6({
-        hypothesisId: "H_LOAD_AUDIO",
-        location: "useVoskTeleprompterFollow.ts:cold",
-        message: "vosk init ok + mic stream before AudioContext",
-        data: { msFromFollowStart: Date.now() - coldT0 },
-      });
-      // #endregion
       mediaStream = stream;
       setError(null);
       setStatus("Listening…");
@@ -1189,20 +751,6 @@ export function useVoskTeleprompterFollow(opts: {
 
       const cap = startTeleprompterMicPcm16k(mediaStream, audioCtx, enqueue);
       micStartedAtMs = Date.now();
-      // #region agent log
-      dwFollowLog({
-        location: "useVoskTeleprompterFollow.ts:cold",
-        message: "mic pcm pipeline started",
-        hypothesisId: "H_A",
-        data: { ms: Date.now() - coldT0 },
-      });
-      dwDebug6({
-        hypothesisId: "H_LOAD_AUDIO",
-        location: "useVoskTeleprompterFollow.ts:cold",
-        message: "Listening — mic pcm pipeline started",
-        data: { msFromFollowStart: Date.now() - coldT0 },
-      });
-      // #endregion
       stopMicCapture = cap.stop;
       if (cap.releasedAudioContext) {
         void ctxRef.current?.close();

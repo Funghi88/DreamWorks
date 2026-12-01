@@ -206,6 +206,7 @@ function createMainWindow() {
   });
 
   mainWindow.on("closed", () => {
+    clearDisplayMediaPending(true);
     mainWindow = null;
     helperWindows.forEach((w) => w.close());
     helperWindows.clear();
@@ -285,7 +286,7 @@ function createHelperWindow(kind, options = {}) {
   if (isDev) {
     win.loadURL(`http://localhost:5173${url}`);
   } else {
-    win.loadFile(path.join(__dirname, "../dist", url));
+    win.loadFile(path.join(__dirname, "../dist", url.replace(/^\/+/, "")));
   }
 
   win.on("closed", () => helperWindows.delete(label));
@@ -422,7 +423,11 @@ app.whenReady().then(() => {
   });
   ipcMain.handle("saveSettings", async (_, settings) => {
     try {
-      fs.writeFileSync(SETTINGS_PATH, JSON.stringify(settings), "utf8");
+      const dir = path.dirname(SETTINGS_PATH);
+      fs.mkdirSync(dir, { recursive: true });
+      const tmpPath = `${SETTINGS_PATH}.tmp`;
+      fs.writeFileSync(tmpPath, JSON.stringify(settings), "utf8");
+      fs.renameSync(tmpPath, SETTINGS_PATH);
     } catch (e) {
       console.error("saveSettings:", e);
     }
@@ -510,7 +515,7 @@ ipcMain.handle("setCompactMode", async (_, position, width, height) => {
       x = workArea.x + workArea.width - width - margin;
       y = workArea.y + workArea.height - height - margin;
   }
-  win.setPosition(x, y);
+  win.setPosition(Math.round(x), Math.round(y));
   win.show();
   win.focus();
 });
@@ -570,9 +575,8 @@ ipcMain.handle("setHelperWindowBounds", async (_, label, bounds) => {
   const win = helperWindows.get(label);
   if (!win || win.isDestroyed()) return false;
   const cur = win.getBounds();
-  const isTeleprompter = label === "teleprompter-helper";
-  const minW = isTeleprompter ? 400 : 100;
-  const minH = isTeleprompter ? 180 : 100;
+  const minW = label === "teleprompter-helper" ? 400 : label === "teleprompter-slim" ? 320 : 100;
+  const minH = label === "teleprompter-helper" ? 180 : label === "teleprompter-slim" ? 108 : 100;
   const nw = Math.round(bounds?.width ?? cur.width);
   const nh = Math.round(bounds?.height ?? cur.height);
   win.setBounds({

@@ -1,7 +1,3 @@
-// #region agent log
-let _dwGlobalFallbackLogTs = 0;
-// #endregion
-
 /** Bounded norm-string scan windows — avoids indexOf hot loops over entire long scripts (minutes-long lag). */
 const NORM_SCAN_FORWARD_WINDOW = 5200;
 const NORM_SCAN_GLOBAL_WINDOW = 24000;
@@ -370,26 +366,6 @@ export function matchReadEnd(
             gpos = idx + 1;
             continue;
           }
-          // #region agent log
-          if (typeof fetch !== "undefined") {
-            const now = Date.now();
-            if (now - _dwGlobalFallbackLogTs > 200) {
-              _dwGlobalFallbackLogTs = now;
-              fetch("http://127.0.0.1:7279/ingest/1331bf78-4458-41b9-8b23-f10213f04cd1", {
-                method: "POST",
-                headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "e625b6" },
-                body: JSON.stringify({
-                  sessionId: "e625b6",
-                  location: "teleprompterSpeechMatch.ts:matchReadEnd",
-                  message: "global fallback match",
-                  hypothesisId: "H_B",
-                  data: { len, idx, searchStart, prevEnd, fragTail: frag.slice(-24) },
-                  timestamp: now,
-                }),
-              }).catch(() => {});
-            }
-          }
-          // #endregion
           const scriptEnd = scoreOccurrence(idx, frag.length);
           if (scriptEnd > prevEnd && (bestEnd < 0 || scriptEnd < bestEnd)) bestEnd = scriptEnd;
           gpos = idx + 1;
@@ -405,43 +381,15 @@ export function matchReadEnd(
       const local = sn.slice(boundedSearchStart, sliceEnd).indexOf(frag);
       if (local >= 0) idx = boundedSearchStart + local;
     }
-    let usedGlobal = false;
     if (idx < 0 && allowGlobalFallback) {
       const g0 = lb > 0 ? minNormIdx : 0;
       const sliceEnd = Math.min(sn.length, globalSearchEnd + frag.length);
       const local = sn.slice(g0, sliceEnd).indexOf(frag);
       if (local >= 0) {
         idx = g0 + local;
-        usedGlobal = true;
       }
     }
     if (idx >= 0) {
-      // #region agent log
-      if (usedGlobal && typeof fetch !== "undefined") {
-        const now = Date.now();
-        if (now - _dwGlobalFallbackLogTs > 200) {
-          _dwGlobalFallbackLogTs = now;
-          fetch("http://127.0.0.1:7279/ingest/1331bf78-4458-41b9-8b23-f10213f04cd1", {
-            method: "POST",
-            headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "e625b6" },
-            body: JSON.stringify({
-              sessionId: "e625b6",
-              location: "teleprompterSpeechMatch.ts:matchReadEnd",
-              message: "global fallback match",
-              hypothesisId: "H_B",
-              data: {
-                len,
-                idx,
-                searchStart,
-                prevEnd,
-                fragTail: frag.slice(-24),
-              },
-              timestamp: now,
-            }),
-          }).catch(() => {});
-        }
-      }
-      // #endregion
       const scriptEnd = scoreOccurrence(idx, frag.length);
       if (scriptEnd > prevEnd) return scriptEnd;
     }

@@ -19,7 +19,7 @@
     "preview": "vite preview",
     "electron": "electron .",
     "pack": "npm run create-icns && rm -rf dist release && npm test && npm run rebuild:vosk && npm run build && electron-builder --dir",
-    "dist": "npm test && npm run rebuild:vosk && npm run build && electron-builder",
+    "dist": "npm run create-icns && rm -rf dist release && npm test && npm run rebuild:vosk && npm run build && electron-builder",
     "install:mac": "node scripts/install-mac.cjs",
     "signaling": "npx tsx server/signaling-server.ts",
     "create-app-icon": "node scripts/create-app-icon.js",

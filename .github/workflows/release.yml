@@ -25,6 +25,9 @@ jobs:
       - name: Set signaling URL
         run: echo "VITE_SIGNALING_URL=${{ secrets.VITE_SIGNALING_URL != '' && secrets.VITE_SIGNALING_URL || 'https://dreamwork-signaling.onrender.com' }}" >> $GITHUB_ENV
 
+      - name: Run unit tests
+        run: npm test
+
       - name: Build
         run: npm run build
 
